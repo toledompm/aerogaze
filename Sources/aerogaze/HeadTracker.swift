@@ -4,6 +4,7 @@ import Vision
 struct HeadPose {
     let yaw: Double
     let pitch: Double
+    var eyes: EyeFeatures? = nil
 
     func distance(to other: HeadPose) -> Double {
         hypot(yaw - other.yaw, pitch - other.pitch)
@@ -67,7 +68,7 @@ final class HeadTracker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         output.setSampleBufferDelegate(self, queue: queue)
 
         session.beginConfiguration()
-        for preset in [AVCaptureSession.Preset.vga640x480, .medium, .low] where session.canSetSessionPreset(preset) {
+        for preset in [AVCaptureSession.Preset.hd1280x720, .vga640x480, .medium, .low] where session.canSetSessionPreset(preset) {
             session.sessionPreset = preset
             break
         }
@@ -96,21 +97,29 @@ final class HeadTracker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         guard now.timeIntervalSince(lastFrame) >= interval, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastFrame = now
 
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
         let request = VNDetectFaceRectanglesRequest()
         request.revision = VNDetectFaceRectanglesRequestRevision3
         do {
-            try VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up).perform([request])
+            try handler.perform([request])
         } catch {
             onPose(nil)
             return
         }
 
-        let face = request.results?.max { $0.boundingBox.width < $1.boundingBox.width }
-        guard let yaw = face?.yaw?.doubleValue, let pitch = face?.pitch?.doubleValue else {
+        guard let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
+              let yaw = face.yaw?.doubleValue, let pitch = face.pitch?.doubleValue else {
             onPose(nil)
             return
         }
-        onPose(HeadPose(yaw: yaw * 180 / .pi, pitch: pitch * 180 / .pi))
+
+        let landmarks = VNDetectFaceLandmarksRequest()
+        landmarks.inputFaceObservations = [face]
+        try? handler.perform([landmarks])
+        let imageSize = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+        let eyes = landmarks.results?.first.flatMap { EyeFeatures(face: $0, imageSize: imageSize) }
+
+        onPose(HeadPose(yaw: yaw * 180 / .pi, pitch: pitch * 180 / .pi, eyes: eyes))
     }
 }
 

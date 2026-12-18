@@ -40,6 +40,7 @@ final class Indicator {
                 String(format: "%@  %.1f°", monitor.name, distance),
                 String(format: "head %.1f / %.1f   cal %.1f / %.1f", head.yaw, head.pitch, monitor.yaw, monitor.pitch),
             ]
+            if let eyes = head.eyes { lines.append(eyes.summary) }
             if monitor.name == learning { lines.append("learning") }
             view.text = lines.joined(separator: "\n")
         }

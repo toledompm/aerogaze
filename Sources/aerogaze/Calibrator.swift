@@ -9,6 +9,7 @@ final class CalibrationSession {
     private var samples: [HeadPose] = []
     private var collecting = false
     private var results: [MonitorPose] = []
+    private var recorded: [String: [HeadPose]] = [:]
     private var panel: NSPanel?
     private var label: NSTextField?
 
@@ -62,8 +63,19 @@ final class CalibrationSession {
         }
         let center = HeadPose(yaw: median(samples.map(\.yaw)), pitch: median(samples.map(\.pitch)))
         let spread = median(samples.map { $0.distance(to: center) })
-        results.append(MonitorPose(name: name, yaw: center.yaw, pitch: center.pitch, spread: spread))
+        let eyes = samples.compactMap(\.eyes)
+        var stats: EyeStats?
+        if eyes.count >= 5 {
+            stats = EyeStats(openness: median(eyes.map(\.openness)), pupilX: median(eyes.map(\.pupilX)), pupilY: median(eyes.map(\.pupilY)))
+        }
+        results.append(MonitorPose(name: name, yaw: center.yaw, pitch: center.pitch, spread: spread, eyes: stats))
+        recorded[name] = samples
         log(String(format: "%@: yaw %.1f pitch %.1f spread %.1f (%d samples)", name, center.yaw, center.pitch, spread, samples.count))
+        if let stats {
+            log(String(format: "%@: eye open %.2f pupil %.2f/%.2f, eye %.0fpx wide (%d samples with eyes)", name, stats.openness, stats.pupilX, stats.pupilY, median(eyes.map(\.width)), eyes.count))
+        } else {
+            log("\(name): eyes found in only \(eyes.count) samples")
+        }
     }
 
     private func finish() {
@@ -81,6 +93,8 @@ final class CalibrationSession {
             }
         }
 
+        reportSeparation()
+
         let calibration = Calibration(camera: camera, monitors: results)
         do {
             try calibration.save()
@@ -90,6 +104,31 @@ final class CalibrationSession {
         }
         log("saved \(Calibration.url.path)")
         completion(.success(calibration))
+    }
+
+    private func reportSeparation() {
+        let signals: [(String, (HeadPose) -> Double?)] = [
+            ("yaw", { $0.yaw }),
+            ("pitch", { $0.pitch }),
+            ("eye open", { $0.eyes?.openness }),
+            ("pupil x", { $0.eyes?.pupilX }),
+            ("pupil y", { $0.eyes?.pupilY }),
+        ]
+        log("separation per signal (difference over noise; above 2 separates cleanly, below 1 does not):")
+        let names = results.map(\.name)
+        for (i, a) in names.enumerated() {
+            for b in names[(i + 1)...] {
+                let scores = signals.map { label, value -> String in
+                    let first = recorded[a, default: []].compactMap(value)
+                    let second = recorded[b, default: []].compactMap(value)
+                    guard first.count >= 5, second.count >= 5 else { return "\(label) n/a" }
+                    let centerA = median(first), centerB = median(second)
+                    let noise = median(first.map { abs($0 - centerA) }) + median(second.map { abs($0 - centerB) })
+                    return String(format: "%@ %.1f", label, abs(centerA - centerB) / max(noise, 1e-6))
+                }
+                log("  \(a) vs \(b): \(scores.joined(separator: "  "))")
+            }
+        }
     }
 
     private func show(on screen: NSScreen, text: String) {

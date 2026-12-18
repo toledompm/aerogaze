@@ -5,6 +5,7 @@ struct MonitorPose: Codable {
     var yaw: Double
     var pitch: Double
     let spread: Double
+    var eyes: EyeStats? = nil
 
     var pose: HeadPose { HeadPose(yaw: yaw, pitch: pitch) }
 }
@@ -32,6 +33,12 @@ struct Calibration: Codable {
             .map { ($0, $0.pose.distance(to: pose)) }
             .sorted { $0.1 < $1.1 }
     }
+}
+
+struct EyeStats: Codable {
+    let openness: Double
+    let pupilX: Double
+    let pupilY: Double
 }
 
 func median(_ values: [Double]) -> Double {

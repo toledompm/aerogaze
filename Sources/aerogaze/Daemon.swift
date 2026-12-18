@@ -143,12 +143,14 @@ final class Daemon: NSObject, NSMenuDelegate {
         if mode == .run { reloadIfChanged() }
 
         let previous = smoothed ?? pose
-        let head = HeadPose(yaw: previous.yaw * 0.5 + pose.yaw * 0.5, pitch: previous.pitch * 0.5 + pose.pitch * 0.5)
+        var eyes = pose.eyes
+        if let now = pose.eyes, let before = previous.eyes { eyes = before.blended(with: now, weight: 0.5) }
+        let head = HeadPose(yaw: previous.yaw * 0.5 + pose.yaw * 0.5, pitch: previous.pitch * 0.5 + pose.pitch * 0.5, eyes: eyes)
         smoothed = head
 
         let learning = settings.learn ? adapt(to: head) : nil
         guard let calibration else {
-            if mode == .watch { print(String(format: "yaw %6.1f  pitch %6.1f", head.yaw, head.pitch)) }
+            if mode == .watch { print(String(format: "yaw %6.1f  pitch %6.1f  | %@", head.yaw, head.pitch, head.eyes?.summary ?? "no eyes")) }
             return
         }
 
@@ -162,7 +164,7 @@ final class Daemon: NSObject, NSMenuDelegate {
 
         if mode == .watch {
             let distances = ranked.map { String(format: "%@ %.1f", $0.monitor.name, $0.distance) }.joined(separator: "  ")
-            print(String(format: "yaw %6.1f  pitch %6.1f  | %@  -> %@", head.yaw, head.pitch, distances, target))
+            print(String(format: "yaw %6.1f  pitch %6.1f  | %@  | %@  -> %@", head.yaw, head.pitch, head.eyes?.summary ?? "no eyes", distances, target))
         }
 
         if target != candidate {
