@@ -2,6 +2,8 @@
 app="$HOME/Applications/Aerogaze.app"
 [ -d "$app" ] || { echo "aerogaze: $app not found; run make install" >&2; exit 1; }
 
+[ $# -eq 0 ] && set -- help
+
 case "$1" in
   calibrate|watch|run|cameras) ;;
   *) exec "$app/Contents/MacOS/aerogaze" "$@" ;;

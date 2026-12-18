@@ -1,38 +1,42 @@
 import AppKit
 
-final class Daemon {
+final class Daemon: NSObject, NSMenuDelegate {
     enum Mode { case watch, run }
 
     private let options: Options
     private let mode: Mode
+    private var settings: Settings
     private var calibration: Calibration?
+    private var calibrationLoaded = Date.distantPast
+    private var lastReloadCheck = Date.distantPast
     private var tracker: HeadTracker?
     private var smoothed: HeadPose?
     private var current: String?
     private var candidate: String?
     private var candidateSince = Date()
-    private var paused = false
     private var faceVisible = true
-    private var pauseSignal: DispatchSourceSignal?
-    private var indicator: Indicator?
     private var lastSave = Date()
     private var adapted = false
     private let learningRate = 0.05
     private let pointerEvents: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel]
+    private var indicator: Indicator?
+    private var session: CalibrationSession?
+    private var statusItem: NSStatusItem?
+    private var statusText = "Starting"
+    private var signalSources: [DispatchSourceSignal] = []
+    private var lock: Int32 = -1
 
     init(options: Options, mode: Mode) {
         self.options = options
         self.mode = mode
+        self.settings = mode == .run ? Settings.load(options: options) : Settings.watch(options: options)
+        super.init()
     }
 
     func start() -> Never {
-        calibration = try? Calibration.load()
-        if mode == .run, calibration == nil {
-            fail("no calibration at \(Calibration.url.path); run `aerogaze calibrate` first")
-        }
-        guard HeadTracker.requestAccess() else {
-            fail("camera access denied; allow Aerogaze in System Settings > Privacy & Security > Camera")
-        }
+        if mode == .run { acquireLock() }
+        loadCalibration()
+        guard HeadTracker.requestAccess() else { fail(cameraDenied) }
 
         do {
             tracker = try HeadTracker(fps: options.fps, camera: options.camera) { [weak self] pose in
@@ -42,54 +46,109 @@ final class Daemon {
             fail("\(error)")
         }
 
-        if mode == .run { listenForPause() }
-        tracker?.start()
-        log("\(mode == .run ? "running" : "watching") with \(tracker?.deviceName ?? "camera")\(calibration == nil ? ", no calibration yet" : "")")
-
-        guard mode == .watch || options.overlay else { dispatchMain() }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        indicator = Indicator()
+        listenForSignals()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        if mode == .run { buildStatusItem() }
+
+        log("\(mode == .run ? "running" : "watching") with \(tracker?.deviceName ?? "camera")\(calibration == nil ? ", no calibration yet" : "")")
+        apply()
+        if mode == .run, calibration == nil { startCalibration() }
+
         app.run()
         exit(0)
     }
 
-    private func listenForPause() {
-        signal(SIGUSR1, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-        source.setEventHandler { [weak self] in self?.togglePause() }
-        source.resume()
-        pauseSignal = source
+    private func acquireLock() {
+        let url = Calibration.url.deletingLastPathComponent().appendingPathComponent("run.lock")
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(url.path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else { fail("another aerogaze run is already running") }
+        lock = fd
     }
 
-    private func togglePause() {
-        paused.toggle()
+    private func loadCalibration() {
+        calibration = try? Calibration.load()
+        calibrationLoaded = Date()
+    }
+
+    private func reloadIfChanged() {
+        guard Date().timeIntervalSince(lastReloadCheck) >= 2 else { return }
+        lastReloadCheck = Date()
+        guard let modified = try? FileManager.default.attributesOfItem(atPath: Calibration.url.path)[.modificationDate] as? Date,
+              modified > calibrationLoaded.addingTimeInterval(1) else { return }
+        loadCalibration()
+        adapted = false
+        resetGaze()
+        log("calibration reloaded from disk")
+    }
+
+    private func listenForSignals() {
+        for (number, handler) in [(SIGUSR1, #selector(toggleEnabled)), (SIGINT, #selector(quit)), (SIGTERM, #selector(quit))] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { [weak self] in _ = self?.perform(handler) }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    private func apply() {
+        if settings.enabled || session != nil {
+            tracker?.start()
+        } else {
+            tracker?.stop()
+            resetGaze()
+            statusText = "Paused"
+        }
+
+        if settings.enabled, settings.overlay, session == nil {
+            if indicator == nil { indicator = Indicator() }
+        } else {
+            indicator?.close()
+            indicator = nil
+        }
+
+        statusItem?.button?.image = NSImage(
+            systemSymbolName: settings.enabled ? "eye" : "eye.slash",
+            accessibilityDescription: "Aerogaze"
+        )
+    }
+
+    private func resetGaze() {
         current = nil
         candidate = nil
         smoothed = nil
-        if paused { tracker?.stop() } else { tracker?.start() }
-        log(paused ? "paused" : "resumed")
     }
 
     private func handle(_ pose: HeadPose?) {
-        guard !paused else { return }
+        if let session {
+            session.feed(pose)
+            return
+        }
+        guard settings.enabled else { return }
+
         guard let pose else {
             if faceVisible { log("no face in view") }
             faceVisible = false
             candidate = nil
+            statusText = "No face in view"
             indicator?.showNoFace()
             return
         }
         if !faceVisible { log("face back in view") }
         faceVisible = true
 
+        if mode == .run { reloadIfChanged() }
+
         let previous = smoothed ?? pose
         let head = HeadPose(yaw: previous.yaw * 0.5 + pose.yaw * 0.5, pitch: previous.pitch * 0.5 + pose.pitch * 0.5)
         smoothed = head
 
-        let learning = adapt(to: head)
+        let learning = settings.learn ? adapt(to: head) : nil
         guard let calibration else {
-            print(String(format: "yaw %6.1f  pitch %6.1f", head.yaw, head.pitch))
+            if mode == .watch { print(String(format: "yaw %6.1f  pitch %6.1f", head.yaw, head.pitch)) }
             return
         }
 
@@ -111,14 +170,15 @@ final class Daemon {
             candidateSince = Date()
         }
         indicator?.show(head: head, ranked: ranked, candidate: candidate, current: current, learning: learning)
-        guard target != current, Date().timeIntervalSince(candidateSince) >= options.dwell else { return }
+        guard target != current, Date().timeIntervalSince(candidateSince) >= settings.dwell else { return }
 
-        if mode == .run {
+        if mode == .run, settings.switchFocus {
             let sinceKey = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
             guard sinceKey >= options.typingHoldoff else { return }
             AeroSpace.focusMonitor(target)
         }
         current = target
+        statusText = "Looking at \(target)"
         indicator?.show(head: head, ranked: ranked, candidate: candidate, current: current, learning: learning)
         log("looking at \(target)")
     }
@@ -147,6 +207,7 @@ final class Daemon {
         guard adapted, let calibration else { return }
         do {
             try calibration.save()
+            calibrationLoaded = Date()
             lastSave = Date()
             adapted = false
             let summary = calibration.monitors.map { String(format: "%@ %.1f/%.1f", $0.name, $0.yaw, $0.pitch) }.joined(separator: "  ")
@@ -154,5 +215,123 @@ final class Daemon {
         } catch {
             log("cannot save calibration: \(error)")
         }
+    }
+
+    private func startCalibration() {
+        guard session == nil else { return }
+        session = CalibrationSession(options: options, camera: tracker?.deviceName ?? "") { [weak self] result in
+            guard let self else { return }
+            self.session = nil
+            switch result {
+            case .success(let calibration):
+                self.calibration = calibration
+                self.calibrationLoaded = Date()
+                self.adapted = false
+            case .failure(let error):
+                log("calibration failed: \(error)")
+            }
+            self.resetGaze()
+            self.apply()
+        }
+        statusText = "Calibrating"
+        apply()
+        session?.start()
+    }
+
+    @objc private func screensChanged() {
+        guard indicator != nil else { return }
+        indicator?.close()
+        indicator = Indicator()
+    }
+
+    private func buildStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+        menuNeedsUpdate(menu)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let status = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        menu.addItem(.separator())
+
+        menu.addItem(menuItem("Track gaze", #selector(toggleEnabled), on: settings.enabled))
+        menu.addItem(menuItem("Switch AeroSpace focus", #selector(toggleFocus), on: settings.switchFocus))
+        menu.addItem(menuItem("Show overlay", #selector(toggleOverlay), on: settings.overlay))
+        menu.addItem(menuItem("Learn from mouse", #selector(toggleLearn), on: settings.learn))
+
+        let dwellMenu = NSMenu()
+        for value in Settings.dwellChoices {
+            let choice = menuItem(String(format: "%g s", value), #selector(setDwell(_:)), on: abs(settings.dwell - value) < 0.001)
+            choice.representedObject = value
+            dwellMenu.addItem(choice)
+        }
+        let dwell = NSMenuItem(title: "Dwell", action: nil, keyEquivalent: "")
+        dwell.submenu = dwellMenu
+        menu.addItem(dwell)
+
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Recalibrate…", #selector(recalibrate), on: false))
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Quit Aerogaze", #selector(quit), on: false))
+    }
+
+    private func menuItem(_ title: String, _ action: Selector, on: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.state = on ? .on : .off
+        return item
+    }
+
+    private func changed(_ name: String, _ value: Bool) {
+        settings.save()
+        apply()
+        log("\(name) \(value ? "on" : "off")")
+    }
+
+    @objc private func toggleEnabled() {
+        settings.enabled.toggle()
+        if settings.enabled { statusText = "Tracking" }
+        changed("tracking", settings.enabled)
+    }
+
+    @objc private func toggleFocus() {
+        settings.switchFocus.toggle()
+        current = nil
+        changed("focus switching", settings.switchFocus)
+    }
+
+    @objc private func toggleOverlay() {
+        settings.overlay.toggle()
+        changed("overlay", settings.overlay)
+    }
+
+    @objc private func toggleLearn() {
+        settings.learn.toggle()
+        changed("learning", settings.learn)
+    }
+
+    @objc private func setDwell(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? Double else { return }
+        settings.dwell = value
+        settings.save()
+        log("dwell \(value)s")
+    }
+
+    @objc private func recalibrate() {
+        startCalibration()
+    }
+
+    @objc private func quit() {
+        save()
+        tracker?.stop()
+        log("quit")
+        exit(0)
     }
 }

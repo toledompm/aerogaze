@@ -45,6 +45,12 @@ final class Indicator {
         }
     }
 
+    func close() {
+        panels.forEach { $0.orderOut(nil) }
+        panels = []
+        views = [:]
+    }
+
     func showNoFace() {
         for view in views.values {
             view.state = .noFace

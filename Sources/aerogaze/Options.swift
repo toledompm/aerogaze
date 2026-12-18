@@ -3,7 +3,7 @@ import Foundation
 struct Options {
     var camera: String?
     var fps = 10.0
-    var dwell = 0.4
+    var dwell: Double?
     var margin = 4.0
     var typingHoldoff = 0.5
     var settle = 1.2

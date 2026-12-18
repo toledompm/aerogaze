@@ -1,8 +1,9 @@
 import AppKit
 
-final class Calibrator {
+final class CalibrationSession {
     private let options: Options
-    private var tracker: HeadTracker?
+    private let camera: String
+    private let completion: (Result<Calibration, AerogazeError>) -> Void
     private var screens: [NSScreen] = []
     private var index = 0
     private var samples: [HeadPose] = []
@@ -11,35 +12,21 @@ final class Calibrator {
     private var panel: NSPanel?
     private var label: NSTextField?
 
-    init(options: Options) {
+    init(options: Options, camera: String, completion: @escaping (Result<Calibration, AerogazeError>) -> Void) {
         self.options = options
+        self.camera = camera
+        self.completion = completion
     }
 
-    func start() -> Never {
-        guard HeadTracker.requestAccess() else {
-            fail("camera access denied; allow Aerogaze in System Settings > Privacy & Security > Camera")
-        }
-
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-
-        do {
-            tracker = try HeadTracker(fps: options.fps, camera: options.camera) { [weak self] pose in
-                DispatchQueue.main.async {
-                    guard let self, self.collecting, let pose else { return }
-                    self.samples.append(pose)
-                }
-            }
-        } catch {
-            fail("\(error)")
-        }
-        tracker?.start()
-        log("calibrating with \(tracker?.deviceName ?? "camera")")
-
+    func start() {
         screens = NSScreen.screens
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.next() }
-        app.run()
-        exit(0)
+        log("calibrating with \(camera)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.next() }
+    }
+
+    func feed(_ pose: HeadPose?) {
+        guard collecting, let pose else { return }
+        samples.append(pose)
     }
 
     private func next() {
@@ -80,9 +67,9 @@ final class Calibrator {
     }
 
     private func finish() {
-        tracker?.stop()
         guard results.count == screens.count else {
-            fail("calibration incomplete, nothing saved")
+            completion(.failure(AerogazeError("calibration incomplete, nothing saved")))
+            return
         }
 
         for (i, a) in results.enumerated() {
@@ -94,13 +81,15 @@ final class Calibrator {
             }
         }
 
+        let calibration = Calibration(camera: camera, monitors: results)
         do {
-            try Calibration(camera: tracker?.deviceName ?? "", monitors: results).save()
+            try calibration.save()
         } catch {
-            fail("cannot save calibration: \(error)")
+            completion(.failure(AerogazeError("cannot save calibration: \(error)")))
+            return
         }
         log("saved \(Calibration.url.path)")
-        exit(0)
+        completion(.success(calibration))
     }
 
     private func show(on screen: NSScreen, text: String) {
@@ -132,3 +121,34 @@ final class Calibrator {
         self.label = label
     }
 }
+
+private var commandLineTracker: HeadTracker?
+private var commandLineSession: CalibrationSession?
+
+func calibrateFromCommandLine(_ options: Options) -> Never {
+    guard HeadTracker.requestAccess() else { fail(cameraDenied) }
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+
+    do {
+        commandLineTracker = try HeadTracker(fps: options.fps, camera: options.camera) { pose in
+            DispatchQueue.main.async { commandLineSession?.feed(pose) }
+        }
+    } catch {
+        fail("\(error)")
+    }
+
+    commandLineSession = CalibrationSession(options: options, camera: commandLineTracker?.deviceName ?? "") { result in
+        switch result {
+        case .success: exit(0)
+        case .failure(let error): fail(error.description)
+        }
+    }
+    commandLineTracker?.start()
+    commandLineSession?.start()
+    app.run()
+    exit(0)
+}
+
+let cameraDenied = "camera access denied; allow Aerogaze in System Settings > Privacy & Security > Camera"
