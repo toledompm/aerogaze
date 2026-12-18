@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>local.aerogaze</string>
+    <string>io.github.toledompm.aerogaze</string>
     <key>CFBundleName</key>
     <string>Aerogaze</string>
     <key>CFBundleExecutable</key>

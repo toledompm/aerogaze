@@ -12,7 +12,7 @@ Requires macOS 14+, Swift (Command Line Tools are enough) and AeroSpace.
 make agent
 ```
 
-This builds `~/Applications/Aerogaze.app`, links `bin/aerogaze` into `~/.local/bin`, and installs a LaunchAgent (`local.aerogaze`) that starts the menu bar app at login and logs to `~/Library/Logs/aerogaze.log`. macOS asks for camera access on first use. `make unagent` removes the LaunchAgent; `make restart` restarts it after a rebuild.
+This builds `~/Applications/Aerogaze.app`, links `bin/aerogaze` into `$PREFIX/bin` (default `~/.local/bin`, override with `make agent PREFIX=/usr/local`), and installs a LaunchAgent (`io.github.toledompm.aerogaze`) that starts the menu bar app at login and logs to `~/Library/Logs/aerogaze.log`. macOS asks for camera access on first use. `make unagent` removes the LaunchAgent. `make install` alone builds the app and the CLI link without the LaunchAgent.
 
 ## Use
 
@@ -50,4 +50,4 @@ Tuning flags: `--margin <degrees>` (how much closer a new monitor must be than t
 
 - The camera light stays on while tracking.
 - Monitors are matched by name, so two identical monitors cannot be told apart.
-- Rebuilding changes the ad-hoc signature; if macOS asks for camera access again, allow it.
+- The app is ad-hoc signed, so macOS sees every rebuild as a new app and asks for camera access again. Until you allow it, the app waits at startup and logs nothing. Run `make agent` after a rebuild so the menu bar app restarts and shows the prompt.
