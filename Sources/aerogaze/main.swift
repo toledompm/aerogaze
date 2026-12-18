@@ -7,7 +7,7 @@ usage: aerogaze <command> [options]
 
 commands:
   calibrate   look at each monitor when prompted and save the head angles
-  watch       print live head angles and the monitor they map to
+  watch       show live head angles and the monitor they map to, on screen and in the terminal
   run         focus the monitor you are looking at through AeroSpace
   cameras     list the cameras aerogaze can use
 
@@ -19,6 +19,7 @@ options:
   --typing-holdoff <secs>  no switching within this long after a key press (default: 0.5)
   --settle <seconds>       calibrate: wait before sampling each monitor (default: 1.2)
   --sample <seconds>       calibrate: sampling time per monitor (default: 2)
+  --overlay                run: show the on-screen indicator that watch always shows
 """
 
 let arguments = Array(CommandLine.arguments.dropFirst())

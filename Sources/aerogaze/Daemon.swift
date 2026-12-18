@@ -14,6 +14,7 @@ final class Daemon {
     private var paused = false
     private var faceVisible = true
     private var pauseSignal: DispatchSourceSignal?
+    private var indicator: Indicator?
     private var lastSave = Date()
     private var adapted = false
     private let learningRate = 0.05
@@ -44,7 +45,13 @@ final class Daemon {
         if mode == .run { listenForPause() }
         tracker?.start()
         log("\(mode == .run ? "running" : "watching") with \(tracker?.deviceName ?? "camera")\(calibration == nil ? ", no calibration yet" : "")")
-        dispatchMain()
+
+        guard mode == .watch || options.overlay else { dispatchMain() }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        indicator = Indicator()
+        app.run()
+        exit(0)
     }
 
     private func listenForPause() {
@@ -70,6 +77,7 @@ final class Daemon {
             if faceVisible { log("no face in view") }
             faceVisible = false
             candidate = nil
+            indicator?.showNoFace()
             return
         }
         if !faceVisible { log("face back in view") }
@@ -79,7 +87,7 @@ final class Daemon {
         let head = HeadPose(yaw: previous.yaw * 0.5 + pose.yaw * 0.5, pitch: previous.pitch * 0.5 + pose.pitch * 0.5)
         smoothed = head
 
-        adapt(to: head)
+        let learning = adapt(to: head)
         guard let calibration else {
             print(String(format: "yaw %6.1f  pitch %6.1f", head.yaw, head.pitch))
             return
@@ -102,6 +110,7 @@ final class Daemon {
             candidate = target
             candidateSince = Date()
         }
+        indicator?.show(head: head, ranked: ranked, candidate: candidate, current: current, learning: learning)
         guard target != current, Date().timeIntervalSince(candidateSince) >= options.dwell else { return }
 
         if mode == .run {
@@ -110,27 +119,28 @@ final class Daemon {
             AeroSpace.focusMonitor(target)
         }
         current = target
+        indicator?.show(head: head, ranked: ranked, candidate: candidate, current: current, learning: learning)
         log("looking at \(target)")
     }
 
-    private func adapt(to head: HeadPose) {
-        guard var calibration else { return }
+    private func adapt(to head: HeadPose) -> String? {
+        guard var calibration else { return nil }
         let sincePointer = pointerEvents
             .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
             .min() ?? .infinity
-        guard sincePointer < 0.5 else { return }
+        guard sincePointer < 0.5 else { return nil }
 
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
-              let index = calibration.monitors.firstIndex(where: { $0.name == screen.localizedName }) else { return }
+              let index = calibration.monitors.firstIndex(where: { $0.name == screen.localizedName }) else { return nil }
 
         calibration.monitors[index].yaw += (head.yaw - calibration.monitors[index].yaw) * learningRate
         calibration.monitors[index].pitch += (head.pitch - calibration.monitors[index].pitch) * learningRate
         self.calibration = calibration
         adapted = true
 
-        guard Date().timeIntervalSince(lastSave) >= 30 else { return }
-        save()
+        if Date().timeIntervalSince(lastSave) >= 30 { save() }
+        return screen.localizedName
     }
 
     private func save() {

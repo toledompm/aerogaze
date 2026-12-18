@@ -8,6 +8,7 @@ struct Options {
     var typingHoldoff = 0.5
     var settle = 1.2
     var sample = 2.0
+    var overlay = false
 
     static func parse(_ args: [String]) -> Options {
         var options = Options()
@@ -34,6 +35,7 @@ struct Options {
             case "--typing-holdoff": options.typingHoldoff = number()
             case "--settle": options.settle = number()
             case "--sample": options.sample = max(0.5, number())
+            case "--overlay": options.overlay = true
             default: fail("unknown option \(args[index])")
             }
             index += 1
