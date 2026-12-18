@@ -103,8 +103,12 @@ final class Daemon: NSObject, NSMenuDelegate {
             statusText = "Paused"
         }
 
-        if settings.enabled, settings.overlay, session == nil {
-            if indicator == nil { indicator = Indicator() }
+        if settings.enabled, settings.overlay != .off, session == nil {
+            let showLabel = settings.overlay == .full
+            if indicator?.showLabel != showLabel {
+                indicator?.close()
+                indicator = Indicator(showLabel: showLabel)
+            }
         } else {
             indicator?.close()
             indicator = nil
@@ -241,9 +245,9 @@ final class Daemon: NSObject, NSMenuDelegate {
     }
 
     @objc private func screensChanged() {
-        guard indicator != nil else { return }
-        indicator?.close()
-        indicator = Indicator()
+        guard let old = indicator else { return }
+        old.close()
+        indicator = Indicator(showLabel: old.showLabel)
     }
 
     private func buildStatusItem() {
@@ -265,8 +269,17 @@ final class Daemon: NSObject, NSMenuDelegate {
 
         menu.addItem(menuItem("Track gaze", #selector(toggleEnabled), on: settings.enabled))
         menu.addItem(menuItem("Switch AeroSpace focus", #selector(toggleFocus), on: settings.switchFocus))
-        menu.addItem(menuItem("Show overlay", #selector(toggleOverlay), on: settings.overlay))
         menu.addItem(menuItem("Learn from mouse", #selector(toggleLearn), on: settings.learn))
+
+        let overlayMenu = NSMenu()
+        for mode in OverlayMode.allCases {
+            let choice = menuItem(mode.title, #selector(setOverlay(_:)), on: settings.overlay == mode)
+            choice.representedObject = mode.rawValue
+            overlayMenu.addItem(choice)
+        }
+        let overlay = NSMenuItem(title: "Overlay", action: nil, keyEquivalent: "")
+        overlay.submenu = overlayMenu
+        menu.addItem(overlay)
 
         let dwellMenu = NSMenu()
         for value in Settings.dwellChoices {
@@ -309,9 +322,12 @@ final class Daemon: NSObject, NSMenuDelegate {
         changed("focus switching", settings.switchFocus)
     }
 
-    @objc private func toggleOverlay() {
-        settings.overlay.toggle()
-        changed("overlay", settings.overlay)
+    @objc private func setOverlay(_ sender: NSMenuItem) {
+        guard let mode = (sender.representedObject as? String).flatMap(OverlayMode.init) else { return }
+        settings.overlay = mode
+        settings.save()
+        apply()
+        log("overlay \(mode.rawValue)")
     }
 
     @objc private func toggleLearn() {

@@ -22,7 +22,7 @@ The eye in the menu bar has these settings, saved across launches:
 
 - *Track gaze*: camera on or off. The icon becomes an eye with a slash when off.
 - *Switch AeroSpace focus*: off keeps tracking (and the overlay) without changing focus.
-- *Show overlay*: a click-through border on the detected monitor (yellow while dwelling, green once chosen) and a label with the distance to each monitor's calibration.
+- *Overlay*: *Highlight only* draws a click-through border on the detected monitor (yellow while dwelling, green once chosen). *Highlight and label* adds a label on each monitor with the distance to its calibration, the head angles and the eye readings.
 - *Learn from mouse*: while the mouse is in active use, the monitor under the pointer pulls its calibration toward your current head pose. This absorbs posture changes, which shift pitch by as much as the gap between stacked monitors.
 - *Dwell*: how long a new monitor must win before focus switches.
 - *Recalibrate…*

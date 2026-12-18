@@ -5,8 +5,10 @@ final class Indicator {
 
     private var panels: [NSPanel] = []
     private var views: [String: IndicatorView] = [:]
+    let showLabel: Bool
 
-    init() {
+    init(showLabel: Bool) {
+        self.showLabel = showLabel
         for screen in NSScreen.screens {
             let panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.setFrame(screen.frame, display: false)
@@ -18,6 +20,7 @@ final class Indicator {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
             let view = IndicatorView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            view.showLabel = showLabel
             panel.contentView = view
             panel.orderFrontRegardless()
 
@@ -62,7 +65,8 @@ final class Indicator {
 
 final class IndicatorView: NSView {
     var state = Indicator.State.idle { didSet { if state != oldValue { needsDisplay = true } } }
-    var text = "" { didSet { if text != oldValue { needsDisplay = true } } }
+    var text = "" { didSet { if showLabel, text != oldValue { needsDisplay = true } } }
+    var showLabel = true
 
     override func draw(_ dirtyRect: NSRect) {
         let accent: NSColor?
@@ -79,6 +83,8 @@ final class IndicatorView: NSView {
             border.lineWidth = 4
             border.stroke()
         }
+
+        guard showLabel else { return }
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
