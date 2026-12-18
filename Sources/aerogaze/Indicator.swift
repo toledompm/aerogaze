@@ -73,28 +73,28 @@ final class IndicatorView: NSView {
         }
 
         if let accent, state != .noFace {
-            accent.withAlphaComponent(0.9).setStroke()
-            let border = NSBezierPath(rect: bounds.insetBy(dx: 6, dy: 6))
-            border.lineWidth = 12
+            accent.withAlphaComponent(0.7).setStroke()
+            let border = NSBezierPath(rect: bounds.insetBy(dx: 2, dy: 2))
+            border.lineWidth = 4
             border.stroke()
         }
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         let label = NSAttributedString(string: text, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .semibold),
-            .foregroundColor: accent == nil || state == .noFace ? NSColor.white : NSColor.black,
+            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor.white,
             .paragraphStyle: paragraph,
         ])
         let size = label.boundingRect(with: NSSize(width: bounds.width - 80, height: 400), options: [.usesLineFragmentOrigin]).size
         let box = NSRect(
-            x: bounds.midX - size.width / 2 - 18,
-            y: bounds.maxY - size.height - 90,
-            width: size.width + 36,
-            height: size.height + 20
+            x: bounds.midX - size.width / 2 - 10,
+            y: bounds.maxY - size.height - 50,
+            width: size.width + 20,
+            height: size.height + 10
         )
-        (accent ?? .darkGray).withAlphaComponent(0.85).setFill()
-        NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
-        label.draw(with: box.insetBy(dx: 18, dy: 10), options: [.usesLineFragmentOrigin])
+        (accent ?? .darkGray).withAlphaComponent(0.4).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
+        label.draw(with: box.insetBy(dx: 10, dy: 5), options: [.usesLineFragmentOrigin])
     }
 }

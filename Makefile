@@ -17,7 +17,7 @@ install: build
 
 agent: install
 	sed -e 's|@APP@|$(APP)|g' -e 's|@HOME@|$(HOME)|g' Resources/local.aerogaze.plist > "$(AGENT)"
-	launchctl bootout $(DOMAIN)/local.aerogaze 2>/dev/null || true
+	launchctl bootout $(DOMAIN)/local.aerogaze 2>/dev/null; for i in $$(seq 50); do launchctl print $(DOMAIN)/local.aerogaze >/dev/null 2>&1 || break; sleep 0.2; done
 	launchctl bootstrap $(DOMAIN) "$(AGENT)"
 
 restart:
