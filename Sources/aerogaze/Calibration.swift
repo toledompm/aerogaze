@@ -2,8 +2,8 @@ import Foundation
 
 struct MonitorPose: Codable {
     let name: String
-    let yaw: Double
-    let pitch: Double
+    var yaw: Double
+    var pitch: Double
     let spread: Double
 
     var pose: HeadPose { HeadPose(yaw: yaw, pitch: pitch) }
@@ -11,7 +11,7 @@ struct MonitorPose: Codable {
 
 struct Calibration: Codable {
     let camera: String
-    let monitors: [MonitorPose]
+    var monitors: [MonitorPose]
 
     static let url = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".config/aerogaze/calibration.json")

@@ -1,5 +1,4 @@
-import CoreGraphics
-import Foundation
+import AppKit
 
 final class Daemon {
     enum Mode { case watch, run }
@@ -15,6 +14,10 @@ final class Daemon {
     private var paused = false
     private var faceVisible = true
     private var pauseSignal: DispatchSourceSignal?
+    private var lastSave = Date()
+    private var adapted = false
+    private let learningRate = 0.05
+    private let pointerEvents: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel]
 
     init(options: Options, mode: Mode) {
         self.options = options
@@ -76,6 +79,7 @@ final class Daemon {
         let head = HeadPose(yaw: previous.yaw * 0.5 + pose.yaw * 0.5, pitch: previous.pitch * 0.5 + pose.pitch * 0.5)
         smoothed = head
 
+        adapt(to: head)
         guard let calibration else {
             print(String(format: "yaw %6.1f  pitch %6.1f", head.yaw, head.pitch))
             return
@@ -107,5 +111,38 @@ final class Daemon {
         }
         current = target
         log("looking at \(target)")
+    }
+
+    private func adapt(to head: HeadPose) {
+        guard var calibration else { return }
+        let sincePointer = pointerEvents
+            .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
+            .min() ?? .infinity
+        guard sincePointer < 0.5 else { return }
+
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
+              let index = calibration.monitors.firstIndex(where: { $0.name == screen.localizedName }) else { return }
+
+        calibration.monitors[index].yaw += (head.yaw - calibration.monitors[index].yaw) * learningRate
+        calibration.monitors[index].pitch += (head.pitch - calibration.monitors[index].pitch) * learningRate
+        self.calibration = calibration
+        adapted = true
+
+        guard Date().timeIntervalSince(lastSave) >= 30 else { return }
+        save()
+    }
+
+    private func save() {
+        guard adapted, let calibration else { return }
+        do {
+            try calibration.save()
+            lastSave = Date()
+            adapted = false
+            let summary = calibration.monitors.map { String(format: "%@ %.1f/%.1f", $0.name, $0.yaw, $0.pitch) }.joined(separator: "  ")
+            log("calibration adapted: \(summary)")
+        } catch {
+            log("cannot save calibration: \(error)")
+        }
     }
 }
